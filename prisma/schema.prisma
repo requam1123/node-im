@@ -1,0 +1,66 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// 1. 用户表 (人类或 AI Agent)
+model User {
+  userId        String   @id @map("user_id")
+  nickname      String
+  faceUrl       String   @map("face_url")
+  ex            String?  @default("")
+  isAgent       Boolean  @default(false) @map("is_agent")
+  agentEndpoint String?  @map("agent_endpoint")          // Webhook 地址
+  agentPrompt   String?  @map("agent_prompt")            // 系统 Prompt
+  status        String   @default("offline")             // online / offline
+  createdAt     DateTime @default(now()) @map("create_time")
+
+  @@map("users")
+}
+
+// 2. 会话表 (单聊模式)
+model Conversation {
+  ownerUserId      String   @map("owner_user_id")
+  conversationId   String   @map("conversation_id")
+  conversationType Int      @default(1) @map("conversation_type") // 1: 单聊
+  userId           String   @map("user_id")                 // Agent 用户ID
+  groupId          String   @default("") @map("group_id")   // 协议占位符
+  maxSeq           Int      @default(0) @map("max_seq")
+  unreadCount      Int      @default(0) @map("unread_count")
+  isPinned         Boolean  @default(false) @map("is_pinned")
+  isMuted          Boolean  @default(false) @map("is_muted")
+  createdAt        DateTime @default(now()) @map("create_time")
+
+  @@id([ownerUserId, conversationId])
+  @@map("conversations")
+}
+
+// 3. 消息历史表
+model Message {
+  id               String   @id @default(uuid())
+  conversationId   String   @map("conversation_id")
+  seq              Int      @map("seq")
+  sendId           String   @map("send_id")
+  recvId           String   @map("recv_id")
+  groupId          String   @default("") @map("group_id")   // 协议占位符
+  clientMsgId      String   @map("client_msg_id")
+  serverMsgId      String   @map("server_msg_id")
+  senderPlatformId Int      @map("sender_platform_id")
+  senderNickname   String   @map("sender_nickname")
+  senderFaceUrl    String   @map("sender_face_url")
+  sessionType      Int      @default(1) @map("session_type") // 1: 单聊
+  contentType      Int      @map("content_type")            // 101: 文本, 102: 图片, 201: 系统状态通知
+  content          String   @map("content")
+  sendTime         BigInt   @map("send_time")
+  isRevoked        Boolean  @default(false) @map("is_revoked")
+  hasRead          Boolean  @default(false) @map("has_read")
+  createdAt        DateTime @default(now()) @map("create_time")
+
+  @@unique([conversationId, seq])
+  @@index([conversationId, seq])
+  @@map("messages")
+}

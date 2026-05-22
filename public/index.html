@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenIM 人机协同智能体平台</title>
+  <meta name="description" content="基于轻量级 OpenIM 架构的单用户多 AI Agent 对话与流式集成开发平台">
+  <!-- Stylesheets -->
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+  
+  <!-- React & Babel CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Markdown-It & Highlight.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+
+  <script>
+    // Global error interceptor to log exceptions to server console and show visual banner
+    window.addEventListener('error', function(e) {
+      const payload = {
+        type: 'error',
+        message: e.message || 'Unknown error',
+        stack: e.error ? e.error.stack : ''
+      };
+      fetch('/debug/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).catch(function() {});
+      
+      // Inject visual red banner
+      showVisualError('Error: ' + payload.message + (payload.stack ? '\n' + payload.stack : ''));
+    });
+
+    window.addEventListener('unhandledrejection', function(e) {
+      const payload = {
+        type: 'error',
+        message: e.reason ? (e.reason.message || String(e.reason)) : 'Unhandled Rejection',
+        stack: e.reason ? e.reason.stack : ''
+      };
+      fetch('/debug/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).catch(function() {});
+      
+      showVisualError('Unhandled Rejection: ' + payload.message + (payload.stack ? '\n' + payload.stack : ''));
+    });
+
+    function showVisualError(msg) {
+      let div = document.getElementById('debug-error-banner');
+      if (!div) {
+        div = document.createElement('div');
+        div.id = 'debug-error-banner';
+        div.style.position = 'fixed';
+        div.style.bottom = '10px';
+        div.style.left = '10px';
+        div.style.right = '10px';
+        div.style.background = 'rgba(220, 38, 38, 0.95)';
+        div.style.color = '#fff';
+        div.style.padding = '15px';
+        div.style.borderRadius = '8px';
+        div.style.zIndex = '99999';
+        div.style.fontSize = '12px';
+        div.style.fontFamily = 'monospace';
+        div.style.whiteSpace = 'pre-wrap';
+        div.style.maxHeight = '200px';
+        div.style.overflowY = 'auto';
+        div.style.boxShadow = '0 10px 25px rgba(0,0,0,0.5)';
+        div.style.border = '1px solid #ef4444';
+        
+        const closeBtn = document.createElement('button');
+        closeBtn.innerText = '✕';
+        closeBtn.style.float = 'right';
+        closeBtn.style.background = 'none';
+        closeBtn.style.border = 'none';
+        closeBtn.style.color = '#fff';
+        closeBtn.style.fontSize = '16px';
+        closeBtn.style.cursor = 'pointer';
+        closeBtn.onclick = function() { div.remove(); };
+        div.appendChild(closeBtn);
+        
+        const content = document.createElement('div');
+        content.id = 'debug-error-banner-content';
+        div.appendChild(content);
+        
+        document.body.appendChild(div);
+      }
+      document.getElementById('debug-error-banner-content').innerText += '\n' + msg;
+    }
+  </script>
+</head>
+<body>
+
+  <div id="app-root"></div>
+
+  <!-- React JSX Code -->
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo } = React;
+
+    // Helper functions for UTF-8 safe Base64 encoding/decoding
+    function encodeBase64(str) {
+      return btoa(unescape(encodeURIComponent(str)));
+    }
+
+    function decodeBase64(b64) {
+      try {
+        return decodeURIComponent(escape(atob(b64)));
+      } catch (e) {
+        return atob(b64);
+      }
+    }
+
+    // Configure marked to use highlight.js for syntax highlighting in code blocks
+    marked.setOptions({
+      highlight: function(code, lang) {
+        const language = hljs.getLanguage(lang) ? lang : 'plaintext';
+        return hljs.highlight(code, { language }).value;
+      },
+      langPrefix: 'hljs language-'
+    });
+
+    // Custom Inline SVG Icon Components for maximum stability and speed
+    const IconSend = () => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m22 2-7 20-4-9-9-4Z" />
+        <path d="M22 2 11 13" />
+      </svg>
+    );
+
+    const IconPin = ({ filled }) => (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="12" y1="17" x2="12" y2="22" />
+        <path d="M5 17h14v-1.76a2 2 0 0 0-.44-1.24l-2.78-3.5A2 2 0 0 1 15 9.26V5a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4.26a2 2 0 0 1-.78 1.24l-2.78 3.5A2 2 0 0 0 5 15.24Z" />
+      </svg>
+    );
+
+    const IconMute = ({ active }) => (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        {active ? (
+          <>
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            <line x1="22" y1="9" x2="16" y2="15" />
+            <line x1="16" y1="9" x2="22" y2="15" />
+          </>
+        ) : (
+          <>
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </>
+        )}
+      </svg>
+    );
+
+    const IconRobot = () => (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect width="18" height="12" x="3" y="8" rx="2" />
+        <path d="M12 2v6" />
+        <circle cx="8" cy="14" r="1.5" fill="currentColor" />
+        <circle cx="16" cy="14" r="1.5" fill="currentColor" />
+        <path d="M10 18h4" />
+      </svg>
+    );
+
+    const IconPlus = () => (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 12h14" />
+        <path d="M12 5v14" />
+      </svg>
+    );
+
+    const IconSearch = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </svg>
+    );
+
+    const IconLogOut = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+        <polyline points="16 17 21 12 16 7" />
+        <line x1="21" y1="12" x2="9" y2="12" />
+      </svg>
+    );
+
+    const IconCheck = () => (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M20 6 9 17l-5-5" />
+      </svg>
+    );
+
+    const IconDoubleCheck = () => (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m2 12 5.25 5 2.625-3" />
+        <path d="m8 12 5.25 5L22 7" />
+        <path d="m16 7-6 6" />
+      </svg>
+    );
+
+    const IconTrash = () => (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 6h18" />
+        <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+        <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+      </svg>
+    );
+
+    const IconInfo = () => (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 16v-4" />
+        <path d="M12 8h.01" />
+      </svg>
+    );
+
+    function App() {
+      // 登录状态
+      const [userID, setUserID] = useState(() => localStorage.getItem('openim_userid') || '');
+      const [userToken, setUserToken] = useState(() => localStorage.getItem('openim_token') || '');
+      const [userNickname, setUserNickname] = useState(() => localStorage.getItem('openim_nickname') || '');
+      const [userAvatar, setUserAvatar] = useState(() => localStorage.getItem('openim_avatar') || '');
+      const [isLoggedIn, setIsLoggedIn] = useState(!!userToken);
+
+      // 主面板状态
+      const [conversations, setConversations] = useState([]);
+      const [agents, setAgents] = useState([]);
+      const [selectedConvId, setSelectedConvId] = useState('');
+      const [messages, setMessages] = useState({}); // { [convId]: [messages...] }
+      const [searchQuery, setSearchQuery] = useState('');
+      const [isCreateAgentOpen, setIsCreateAgentOpen] = useState(false);
+
+      // 输入框与状态
+      const [inputMessage, setInputMessage] = useState('');
+      const [contextMenu, setContextMenu] = useState(null);
+      const [onlineStatusMap, setOnlineStatusMap] = useState({}); // { [userId]: 'online' | 'offline' }
+
+      // 创建自定义 Agent 的表单状态
+      const [newAgentId, setNewAgentId] = useState('');
+      const [newAgentName, setNewAgentName] = useState('');
+      const [newAgentEndpoint, setNewAgentEndpoint] = useState('');
+      const [newAgentPrompt, setNewAgentPrompt] = useState('');
+
+      const wsRef = useRef(null);
+      const messagesEndRef = useRef(null);
+      const messageListRef = useRef(null);
+
+      // OpenIM Protocol Ops
+      const WSGetNewestSeq = 1001;
+      const WSSendMsg = 1003;
+      const WSPushMsg = 2001;
+      const WSKickOnlineMsg = 2002;
+      const WSNotification = 2003;
+
+      // 自动滚到底部
+      const scrollToBottom = () => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      };
+
+      useEffect(() => {
+        if (selectedConvId) {
+          scrollToBottom();
+          // 打开会话时，主动将未读清零并触发已读上报
+          markAsRead(selectedConvId);
+        }
+      }, [selectedConvId, messages]);
+
+      // 建立 WebSocket 连接和初始化加载
+      useEffect(() => {
+        if (!isLoggedIn || !userID || !userToken) return;
+
+        // 初始化数据拉取
+        fetchConversations();
+        fetchAgents();
+
+        // 建立 WebSocket 连接
+        const wsUrl = `ws://${window.location.host}/ws?token=${userToken}&sendID=${userID}&platformID=1`;
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          console.log('[WS Connected]');
+          // 获取最新的 Seq 序列号
+          sendWSMessage(WSGetNewestSeq, "");
+        };
+
+        ws.onmessage = async (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            const { reqIdentifier, data, errCode, errMsg } = payload;
+            
+            if (errCode !== 0) {
+              console.error('[WS error]:', errMsg);
+              return;
+            }
+
+            let decodedData = {};
+            if (data) {
+              decodedData = JSON.parse(decodeBase64(data));
+            }
+
+            console.log('[WS Message Received]:', reqIdentifier, decodedData);
+
+            // 1. 获取 Seq 号响应 (1001)
+            if (reqIdentifier === WSGetNewestSeq) {
+              const { maxSeqs } = decodedData;
+              // 对所有的 maxSeqs 大于 0 的会话拉取消息记录
+              Object.keys(maxSeqs).forEach(async (convId) => {
+                const maxSeq = maxSeqs[convId];
+                if (maxSeq > 0) {
+                  const fetchedMsgs = await pullMessages(convId, maxSeq);
+                  setMessages(prev => ({
+                    ...prev,
+                    [convId]: fetchedMsgs
+                  }));
+                }
+              });
+            }
+
+            // 2. 实时新消息推送 (2001)
+            else if (reqIdentifier === WSPushMsg) {
+              const msg = decodedData;
+              const convId = msg.conversationId;
+
+              // 追加消息
+              setMessages(prev => {
+                const list = prev[convId] || [];
+                // 防重复
+                if (list.some(m => m.serverMsgId === msg.serverMsgId)) return prev;
+                return { ...prev, [convId]: [...list, msg] };
+              });
+
+              // 自动将对方状态标志为 online
+              setOnlineStatusMap(prev => ({ ...prev, [msg.sendId]: 'online' }));
+
+              // 重新获取会话列表（刷新最后一条消息和未读）
+              fetchConversations();
+
+              // 如果当前正在和该 Agent 聊天，自动标记已读
+              if (selectedConvId === convId) {
+                markAsRead(convId);
+              }
+            }
+
+            // 3. 消息状态更新推送 (2002: 打字机流式推送、已读、撤回)
+            else if (reqIdentifier === WSKickOnlineMsg) {
+              const eventData = decodedData;
+
+              // A. 已读推送结构: { conversationId, readerUserId, hasRead }
+              if (eventData.readerUserId) {
+                const { conversationId, readerUserId } = eventData;
+                setMessages(prev => {
+                  const list = prev[conversationId] || [];
+                  const updated = list.map(m => {
+                    if (m.sendId === userID) { // 自己发的消息被对方已读
+                      return { ...m, hasRead: true };
+                    }
+                    return m;
+                  });
+                  return { ...prev, [conversationId]: updated };
+                });
+              }
+              // B. 消息内容更新或撤回推送结构: Message 详情
+              else if (eventData.serverMsgId) {
+                const updatedMsg = eventData;
+                const convId = updatedMsg.conversationId;
+
+                setMessages(prev => {
+                  const list = prev[convId] || [];
+                  const updated = list.map(m => {
+                    if (m.serverMsgId === updatedMsg.serverMsgId) {
+                      return {
+                        ...m,
+                        content: updatedMsg.content,
+                        isRevoked: updatedMsg.isRevoked,
+                        isFinished: updatedMsg.isFinished
+                      };
+                    }
+                    return m;
+                  });
+                  return { ...prev, [convId]: updated };
+                });
+
+                // 更新会话列表
+                fetchConversations();
+              }
+            }
+
+            // 4. 用户/Agent 状态更新通知 (2003)
+            else if (reqIdentifier === WSNotification) {
+              const { userId, status } = decodedData;
+              setOnlineStatusMap(prev => ({
+                ...prev,
+                [userId]: status
+              }));
+            }
+
+          } catch (e) {
+            console.error('[WS Message Parsing Error]', e);
+          }
+        };
+
+        ws.onclose = (event) => {
+          console.log('[WS Closed]', event.reason);
+        };
+
+        ws.onerror = (err) => {
+          console.error('[WS Error]', err);
+        };
+
+        return () => {
+          if (wsRef.current) {
+            wsRef.current.close();
+          }
+        };
+      }, [isLoggedIn, userID, userToken]);
+
+      // WebSocket 发送辅助
+      const sendWSMessage = (reqIdentifier, payloadObj) => {
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+        
+        const payloadStr = payloadObj ? JSON.stringify(payloadObj) : "";
+        const dataB64 = payloadStr ? encodeBase64(payloadStr) : "";
+
+        const wsReq = {
+          reqIdentifier,
+          msgIncr: 'msg_incr_' + Math.random().toString(36).substring(2, 9),
+          operationID: 'op_' + Date.now(),
+          data: dataB64
+        };
+
+        wsRef.current.send(JSON.stringify(wsReq));
+      };
+
+      // REST: 获取会话列表
+      const fetchConversations = async () => {
+        try {
+          const res = await fetch('/conversation/get_all_conversations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ownerUserID: userID })
+          });
+          const data = await res.json();
+          if (data.errCode === 0) {
+            setConversations(data.data.conversations);
+            
+            // 同步在线状态
+            const statusUpdate = {};
+            data.data.conversations.forEach(c => {
+              if (c.peerUser) {
+                statusUpdate[c.peerUser.userId] = c.peerUser.status;
+              }
+            });
+            setOnlineStatusMap(prev => ({ ...prev, ...statusUpdate }));
+          }
+        } catch (e) {
+          console.error('获取会话列表失败', e);
+        }
+      };
+
+      // REST: 获取机器人列表
+      const fetchAgents = async () => {
+        try {
+          const res = await fetch('/agent/list');
+          const data = await res.json();
+          if (data.errCode === 0) {
+            setAgents(data.data);
+          }
+        } catch (e) {
+          console.error('获取 Agent 列表失败', e);
+        }
+      };
+
+      // REST: 拉取历史消息
+      const pullMessages = async (convId, maxSeq) => {
+        if (maxSeq <= 0) return [];
+        // 为了方便展示，一次拉取所有的 seq 消息
+        const seqs = Array.from({ length: maxSeq }, (_, i) => i + 1);
+        try {
+          const res = await fetch('/msg/pull_msg_by_seq', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userID: userID,
+              conversations: [{ conversationID: convId, seqs }]
+            })
+          });
+          const data = await res.json();
+          if (data.errCode === 0) {
+            return data.data.msgs[convId]?.msgs || [];
+          }
+        } catch (e) {
+          console.error('拉取消息失败', e);
+        }
+        return [];
+      };
+
+      // REST: 标记消息已读
+      const markAsRead = async (convId) => {
+        try {
+          await fetch('/msg/mark_read', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ownerUserID: userID,
+              conversationID: convId
+            })
+          });
+          // 本地清空 unreadCount
+          setConversations(prev =>
+            prev.map(c => c.conversationId === convId ? { ...c, unreadCount: 0 } : c)
+          );
+        } catch (e) {
+          console.error('标记已读失败', e);
+        }
+      };
+
+      // REST: 置顶会话
+      const togglePin = async (conv, e) => {
+        e.stopPropagation();
+        try {
+          const res = await fetch('/conversation/set_pin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ownerUserID: userID,
+              conversationID: conv.conversationId,
+              isPinned: !conv.isPinned
+            })
+          });
+          const data = await res.json();
+          if (data.errCode === 0) {
+            fetchConversations();
+          }
+        } catch (e) {
+          console.error('设置置顶失败', e);
+        }
+      };
+
+      // REST: 会话免打扰
+      const toggleMute = async (conv, e) => {
+        e.stopPropagation();
+        try {
+          const res = await fetch('/conversation/set_mute', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ownerUserID: userID,
+              conversationID: conv.conversationId,
+              isMuted: !conv.isMuted
+            })
+          });
+          const data = await res.json();
+          if (data.errCode === 0) {
+            fetchConversations();
+          }
+        } catch (e) {
+          console.error('设置免打扰失败', e);
+        }
+      };
+
+      // REST: 撤回消息
+      const handleRevokeMessage = async (msg) => {
+        setContextMenu(null);
+        try {
+          const res = await fetch('/msg/revoke_msg', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sendID: userID,
+              serverMsgID: msg.serverMsgId
+            })
+          });
+          const data = await res.json();
+          if (data.errCode !== 0) {
+            alert('撤回失败: ' + data.errMsg);
+          }
+        } catch (e) {
+          console.error('撤回消息失败', e);
+        }
+      };
+
+      // 极简登录处理
+      const handleLogin = async (e) => {
+        e.preventDefault();
+        if (!newAgentId.trim()) {
+          alert('请输入用户 ID');
+          return;
+        }
+
+        const cleanUserId = newAgentId.trim();
+
+        try {
+          const res = await fetch('/auth/get_user_token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userID: cleanUserId, platformID: 1 })
+          });
+          const data = await res.json();
+          if (data.errCode === 0) {
+            const token = data.data.token;
+            const avatarUrl = `https://api.dicebear.com/7.x/adventurer/svg?seed=${cleanUserId}`;
+
+            localStorage.setItem('openim_userid', cleanUserId);
+            localStorage.setItem('openim_token', token);
+            localStorage.setItem('openim_nickname', cleanUserId);
+            localStorage.setItem('openim_avatar', avatarUrl);
+
+            setUserID(cleanUserId);
+            setUserToken(token);
+            setUserNickname(cleanUserId);
+            setUserAvatar(avatarUrl);
+            setIsLoggedIn(true);
+
+            // 清空登录框输入
+            setNewAgentId('');
+          } else {
+            alert('登录失败: ' + data.errMsg);
+          }
+        } catch (err) {
+          console.error(err);
+          alert('网络错误，无法连接到服务端');
+        }
+      };
+
+      // 退出登录
+      const handleLogout = () => {
+        localStorage.clear();
+        setUserID('');
+        setUserToken('');
+        setUserNickname('');
+        setUserAvatar('');
+        setIsLoggedIn(false);
+        setConversations([]);
+        setSelectedConvId('');
+        setMessages({});
+      };
+
+      // 发送消息 (WebSocket 发送)
+      const handleSendMessage = (textToSend = null) => {
+        const text = textToSend || inputMessage;
+        if (!text.trim() || !selectedConvId) return;
+
+        const activeConv = conversations.find(c => c.conversationId === selectedConvId);
+        if (!activeConv) return;
+
+        const clientMsgId = 'cli_msg_' + Math.random().toString(36).substring(2, 9);
+        const sendPayload = {
+          clientMsgID: clientMsgId,
+          recvID: activeConv.userId,
+          sessionType: 1,
+          contentType: 101, // 101: 文本消息
+          content: text
+        };
+
+        // 本地立即伪装一条发送中的消息 (提升交互响应体验)
+        const fakeMessage = {
+          conversationId: selectedConvId,
+          seq: -1,
+          sendId: userID,
+          recvId: activeConv.userId,
+          clientMsgId,
+          serverMsgId: 'sending_' + clientMsgId,
+          senderNickname: userNickname,
+          senderFaceUrl: userAvatar,
+          contentType: 101,
+          content: text,
+          sendTime: Date.now(),
+          isRevoked: false,
+          hasRead: false
+        };
+
+        setMessages(prev => ({
+          ...prev,
+          [selectedConvId]: [...(prev[selectedConvId] || []), fakeMessage]
+        }));
+
+        // WS 发送消息
+        sendWSMessage(WSSendMsg, sendPayload);
+
+        if (!textToSend) {
+          setInputMessage('');
+        }
+      };
+
+      // 创建自定义 Agent
+      const handleCreateAgent = async (e) => {
+        e.preventDefault();
+        if (!newAgentId.trim() || !newAgentName.trim()) {
+          alert('机器人 ID 和名称不能为空');
+          return;
+        }
+
+        const endpoint = newAgentEndpoint.trim() || null;
+        const prompt = newAgentPrompt.trim() || null;
+
+        try {
+          const res = await fetch('/agent/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userID: newAgentId.trim(),
+              nickname: newAgentName.trim(),
+              faceURL: `https://api.dicebear.com/7.x/bottts/svg?seed=${newAgentId.trim()}`,
+              agentEndpoint: endpoint,
+              agentPrompt: prompt
+            })
+          });
+          const data = await res.json();
+          if (data.errCode === 0) {
+            // 清空并关闭模态框
+            setNewAgentId('');
+            setNewAgentName('');
+            setNewAgentEndpoint('');
+            setNewAgentPrompt('');
+            setIsCreateAgentOpen(false);
+            
+            // 刷新 Agent 列表
+            fetchAgents();
+            
+            // 提示用户并立即打开会话
+            const convId = 'si_' + [userID, data.data.userId].sort().join('_');
+            
+            // 临时添加会话列表项，或者触发一次拉取
+            fetchConversations();
+            setSelectedConvId(convId);
+          } else {
+            alert('创建失败: ' + data.errMsg);
+          }
+        } catch (err) {
+          console.error(err);
+          alert('注册智能体失败');
+        }
+      };
+
+      // 点击新建会话
+      const handleStartConversationWithAgent = (agent) => {
+        const convId = 'si_' + [userID, agent.userId].sort().join('_');
+        
+        // 判断会话是否已存在，如果不存在，在本地列表临时构造一个
+        const exists = conversations.some(c => c.conversationId === convId);
+        if (!exists) {
+          const newConv = {
+            conversationId: convId,
+            userId: agent.userId,
+            conversationType: 1,
+            maxSeq: 0,
+            unreadCount: 0,
+            isPinned: false,
+            isMuted: false,
+            peerUser: agent,
+            latestMsg: null
+          };
+          setConversations(prev => [newConv, ...prev]);
+        }
+        
+        setSelectedConvId(convId);
+      };
+
+      // 搜索和过滤后的会话列表
+      const filteredConversations = useMemo(() => {
+        return conversations.filter(c => {
+          const name = c.peerUser?.nickname || c.userId || '';
+          return name.toLowerCase().includes(searchQuery.toLowerCase());
+        });
+      }, [conversations, searchQuery]);
+
+      // 当前打开的会话对象
+      const activeConversation = useMemo(() => {
+        return conversations.find(c => c.conversationId === selectedConvId);
+      }, [conversations, selectedConvId]);
+
+      // 当前会话的消息流
+      const activeMessages = useMemo(() => {
+        return messages[selectedConvId] || [];
+      }, [messages, selectedConvId]);
+
+      // 处理右键菜单
+      const handleRightClickMessage = (e, msg) => {
+        e.preventDefault();
+        // 只能撤回自己发送的、非撤回的消息
+        if (msg.sendId === userID && !msg.isRevoked) {
+          setContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            msg
+          });
+        }
+      };
+
+      // 全局点击关闭 contextMenu
+      useEffect(() => {
+        const closeMenu = () => setContextMenu(null);
+        window.addEventListener('click', closeMenu);
+        return () => window.removeEventListener('click', closeMenu);
+      }, []);
+
+      // 渲染消息内容 (安全解析 Markdown 并标记打字机状态)
+      const renderMessageContent = (msg) => {
+        if (msg.isRevoked) {
+          return <div className="message-bubble revoked">消息已撤回</div>;
+        }
+
+        // 支持 markdown 解析
+        let rawHtml = "";
+        try {
+          rawHtml = marked.parse(msg.content || "");
+        } catch (e) {
+          rawHtml = msg.content;
+        }
+
+        // 判断是否正在打字流式传输中
+        const isStreaming = msg.contentType === 101 && msg.sendId !== userID && msg.isFinished === false;
+
+        return (
+          <div className="message-bubble-container">
+            <div 
+              className="message-bubble markdown-body" 
+              dangerouslySetInnerHTML={{ __html: rawHtml }} 
+            />
+            {isStreaming && <span className="typing-cursor" />}
+          </div>
+        );
+      };
+
+      // 渲染登录框
+      if (!isLoggedIn) {
+        return (
+          <div className="login-overlay">
+            <div className="login-card">
+              <div className="login-logo">OpenIM Workspace</div>
+              <div className="login-subtitle">人机智能协同即时通讯原型系统</div>
+              <form onSubmit={handleLogin}>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="login-username">请输入您的用户 ID</label>
+                  <input
+                    id="login-username"
+                    className="form-input"
+                    type="text"
+                    placeholder="例如: human_tom"
+                    value={newAgentId}
+                    onChange={e => setNewAgentId(e.target.value)}
+                    required
+                  />
+                </div>
+                <button className="btn-primary" type="submit">进入协同空间</button>
+              </form>
+            </div>
+          </div>
+        );
+      }
+
+      // 渲染主工作台
+      return (
+        <div className="app-container">
+          {/* 左侧边栏 */}
+          <div className="sidebar">
+            {/* 侧边栏头部 */}
+            <div className="sidebar-header">
+              <div className="user-profile">
+                <div className="avatar-container">
+                  <img className="avatar" src={userAvatar} alt={userNickname} />
+                  <span className="status-badge online" />
+                </div>
+                <div className="user-info">
+                  <span className="user-name">{userNickname}</span>
+                  <span className="user-status-text">人类协同用户</span>
+                </div>
+              </div>
+              <button className="btn-icon" onClick={handleLogout} title="退出登录" id="btn-logout">
+                <IconLogOut />
+              </button>
+            </div>
+
+            {/* 搜索与新增 Agent 按钮 */}
+            <div className="sidebar-search">
+              <div className="search-input-wrapper">
+                <span className="search-icon"><IconSearch /></span>
+                <input
+                  type="text"
+                  placeholder="搜索智能体会话..."
+                  className="search-input"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  id="search-conversation"
+                />
+              </div>
+              <button 
+                className="btn-icon" 
+                onClick={() => setIsCreateAgentOpen(true)} 
+                title="创建自定义智能体"
+                id="btn-open-create-agent"
+              >
+                <IconPlus />
+              </button>
+            </div>
+
+            {/* 会话列表 */}
+            <div className="conversation-list">
+              {filteredConversations.map(conv => {
+                const isSelected = conv.conversationId === selectedConvId;
+                const lastMsg = conv.latestMsg;
+                const peer = conv.peerUser;
+                const status = onlineStatusMap[peer?.userId] || peer?.status || 'offline';
+                
+                return (
+                  <div 
+                    key={conv.conversationId}
+                    className={`conversation-item ${isSelected ? 'active' : ''} ${conv.isPinned ? 'pinned' : ''}`}
+                    onClick={() => setSelectedConvId(conv.conversationId)}
+                  >
+                    <div className="avatar-container">
+                      <img 
+                        className="avatar" 
+                        src={peer?.faceUrl || 'https://api.dicebear.com/7.x/bottts/svg?seed=default'} 
+                        alt={peer?.nickname || 'Robot'} 
+                      />
+                      <span className={`status-badge ${status}`} />
+                    </div>
+
+                    <div className="conv-details">
+                      <div className="conv-meta">
+                        <span className="conv-name">{peer?.nickname || conv.userId}</span>
+                        {lastMsg && (
+                          <span className="conv-time">
+                            {new Date(Number(lastMsg.sendTime)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </div>
+                      <div className="conv-last-msg">
+                        {lastMsg ? (
+                          lastMsg.isRevoked ? '[消息已撤回]' : lastMsg.content
+                        ) : '暂无消息'}
+                      </div>
+                    </div>
+
+                    <div className="conv-badges">
+                      {conv.isMuted && <span className="badge-muted"><IconMute active={true} /></span>}
+                      {conv.isPinned && <span className="badge-pinned"><IconPin filled={true} /></span>}
+                      {conv.unreadCount > 0 && <span className="badge-unread">{conv.unreadCount}</span>}
+                    </div>
+
+                    {/* 快捷操作浮层 (置顶/免打扰) */}
+                    <div className="conv-actions">
+                      <button className="btn-icon" onClick={(e) => togglePin(conv, e)} title={conv.isPinned ? "取消置顶" : "置顶会话"}>
+                        <IconPin filled={conv.isPinned} />
+                      </button>
+                      <button className="btn-icon" onClick={(e) => toggleMute(conv, e)} title={conv.isMuted ? "开启免打扰" : "静音会话"}>
+                        <IconMute active={conv.isMuted} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {filteredConversations.length === 0 && (
+                <div style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                  未找到相关对话，可在下方机器人广场直接发起会话
+                </div>
+              )}
+
+              {/* 机器人发现广场 */}
+              <div style={{ marginTop: '20px', padding: '10px 10px 5px', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-muted)', fontWeight: '600' }}>
+                全部可用智能体 (广场)
+              </div>
+              {agents.map(agent => {
+                // 如果当前没有在会话列表中，展示在广场区，方便一键点击创建会话
+                const convId = 'si_' + [userID, agent.userId].sort().join('_');
+                const alreadyHasConv = conversations.some(c => c.conversationId === convId);
+                if (alreadyHasConv) return null;
+
+                const status = onlineStatusMap[agent.userId] || agent.status || 'offline';
+
+                return (
+                  <div 
+                    key={agent.userId} 
+                    className="conversation-item"
+                    style={{ background: 'rgba(255, 255, 255, 0.01)', border: '1px dashed rgba(255,255,255,0.05)' }}
+                    onClick={() => handleStartConversationWithAgent(agent)}
+                  >
+                    <div className="avatar-container">
+                      <img className="avatar" src={agent.faceUrl} alt={agent.nickname} />
+                      <span className={`status-badge ${status}`} />
+                    </div>
+                    <div className="conv-details">
+                      <span className="conv-name" style={{ fontWeight: '500' }}>{agent.nickname}</span>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>点击发起对话</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 右侧聊天区 */}
+          <div className="chat-area">
+            {activeConversation ? (
+              <React.Fragment>
+                {/* 聊天顶部栏 */}
+                <div className="chat-header">
+                  <div className="chat-agent-info">
+                    <div className="avatar-container">
+                      <img className="avatar" src={activeConversation.peerUser?.faceUrl} alt={activeConversation.peerUser?.nickname} />
+                      <span className={`status-badge ${onlineStatusMap[activeConversation.peerUser?.userId] || 'offline'}`} />
+                    </div>
+                    <div className="chat-agent-meta">
+                      <span className="chat-agent-name">{activeConversation.peerUser?.nickname}</span>
+                      <span className="chat-agent-desc">
+                        {activeConversation.peerUser?.agentEndpoint 
+                          ? `远程智能体 URL: ${activeConversation.peerUser.agentEndpoint}` 
+                          : activeConversation.peerUser?.agentPrompt || '内置高可用智能体助手'}
+                      </span>
+                    </div>
+                  </div>
+                  
+                  <div className="chat-actions">
+                    <button className="btn-icon" onClick={(e) => togglePin(activeConversation, e)} title={activeConversation.isPinned ? "取消置顶" : "置顶会话"}>
+                      <IconPin filled={activeConversation.isPinned} />
+                    </button>
+                    <button className="btn-icon" onClick={(e) => toggleMute(activeConversation, e)} title={activeConversation.isMuted ? "开启免打扰" : "静音会话"}>
+                      <IconMute active={activeConversation.isMuted} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 聊天消息内容区 */}
+                <div className="message-list" ref={messageListRef}>
+                  {activeMessages.map((msg, index) => {
+                    const isOutgoing = msg.sendId === userID;
+                    const peerAvatar = activeConversation.peerUser?.faceUrl;
+                    
+                    return (
+                      <div 
+                        key={msg.serverMsgId + '_' + index}
+                        className={`message-wrapper ${isOutgoing ? 'outgoing' : 'incoming'}`}
+                        onContextMenu={(e) => handleRightClickMessage(e, msg)}
+                      >
+                        <img 
+                          className="avatar" 
+                          src={isOutgoing ? userAvatar : peerAvatar} 
+                          alt="avatar" 
+                          style={{ width: '36px', height: '36px', borderRadius: '10px' }}
+                        />
+                        <div className="message-bubble-container">
+                          {renderMessageContent(msg)}
+                          <div className="message-meta">
+                            <span>{new Date(Number(msg.sendTime)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+                            {isOutgoing && (
+                              <span className={`message-read-receipt ${msg.hasRead ? 'read' : 'unread'}`}>
+                                {msg.hasRead ? <IconDoubleCheck /> : <IconCheck />}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div ref={messagesEndRef} />
+                </div>
+
+                {/* 快捷发送指令辅助 */}
+                <div style={{ padding: '0 24px' }}>
+                  <div className="quick-assists">
+                    <button className="btn-assist" onClick={() => handleSendMessage("写一个经典的斐波那契数列 TS 函数")}>
+                      💡 写个斐波那契
+                    </button>
+                    <button className="btn-assist" onClick={() => handleSendMessage("请帮我将以下句子翻译成英文：你好，很高兴来到这个 IM 系统！")}>
+                      🌐 翻译辅助
+                    </button>
+                    <button className="btn-assist" onClick={() => handleSendMessage("测试自定义 Webhook 流式回复响应")}>
+                      ⚡ Webhook 联调
+                    </button>
+                  </div>
+                </div>
+
+                {/* 底部输入框栏 */}
+                <div className="chat-input-container">
+                  <div className="chat-input-bar">
+                    <textarea
+                      className="chat-textarea"
+                      placeholder={`发消息给 ${activeConversation.peerUser?.nickname}... (Enter 发送, Shift+Enter 换行)`}
+                      value={inputMessage}
+                      onChange={e => setInputMessage(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          handleSendMessage();
+                        }
+                      }}
+                      rows={1}
+                      id="message-textarea"
+                    />
+                    <button className="btn-send" onClick={() => handleSendMessage()} id="btn-send-message">
+                      <IconSend />
+                    </button>
+                  </div>
+                </div>
+              </React.Fragment>
+            ) : (
+              <div className="chat-empty-state">
+                <IconRobot />
+                <h2 className="chat-empty-title">AI 人机智能体协同空间</h2>
+                <p className="chat-empty-desc">
+                  欢迎来到单用户 OpenIM 扩展实验室。在这里，你可以与内置的代码助手、翻译助手进行极速毫秒级流式打字会话，也可以在侧边栏注册您自有的 Webhook 机器人，体验无限可能的 Agent 服务扩充。
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* 右键撤回自定义 ContextMenu */}
+          {contextMenu && (
+            <div 
+              className="context-menu"
+              style={{ top: contextMenu.y, left: contextMenu.x }}
+            >
+              <div 
+                className="context-menu-item danger" 
+                onClick={() => handleRevokeMessage(contextMenu.msg)}
+              >
+                <IconTrash />
+                <span>撤回消息</span>
+              </div>
+            </div>
+          )}
+
+          {/* 新增 Agent Modal 模态框 */}
+          {isCreateAgentOpen && (
+            <div className="modal-overlay">
+              <div className="modal-content">
+                <div className="modal-header">
+                  <h3 className="modal-title">注册自定义 AI Agent</h3>
+                  <button className="btn-icon" onClick={() => setIsCreateAgentOpen(false)}>×</button>
+                </div>
+                <form onSubmit={handleCreateAgent}>
+                  <div className="modal-body">
+                    <div className="webhook-info-box">
+                      <IconInfo />
+                      <div>
+                        注册后，发送给该机器人的消息会以 <strong>POST</strong> 形式推送到您配置的 Webhook URL。您的接口处理后，向服务端的 <strong>PATCH /msg/patch_update</strong> 异步以流式（或一次性）回传内容，即可展示在对话界面中。
+                      </div>
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="agent-id">智能体 ID (唯一识别)</label>
+                      <input
+                        id="agent-id"
+                        className="form-input"
+                        type="text"
+                        placeholder="例如: agent_weather"
+                        value={newAgentId}
+                        onChange={e => setNewAgentId(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="agent-name">智能体名称 (昵称)</label>
+                      <input
+                        id="agent-name"
+                        className="form-input"
+                        type="text"
+                        placeholder="例如: 实时天气助手"
+                        value={newAgentName}
+                        onChange={e => setNewAgentName(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="agent-webhook">Webhook 回调地址 (必填)</label>
+                      <input
+                        id="agent-webhook"
+                        className="form-input"
+                        type="url"
+                        placeholder="例如: http://127.0.0.1:3300/mock/agent_webhook"
+                        value={newAgentEndpoint}
+                        onChange={e => setNewAgentEndpoint(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="agent-prompt">系统 Prompt / 职能描述</label>
+                      <input
+                        id="agent-prompt"
+                        className="form-input"
+                        type="text"
+                        placeholder="例如: 负责实时查询各地天气状况..."
+                        value={newAgentPrompt}
+                        onChange={e => setNewAgentPrompt(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="modal-footer">
+                    <button className="btn-secondary" type="button" onClick={() => setIsCreateAgentOpen(false)}>取消</button>
+                    <button className="btn-primary" style={{ width: 'auto' }} type="submit">立即注册</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const container = document.getElementById('app-root');
+    const root = ReactDOM.createRoot(container);
+    root.render(<App />);
+  </script>
+
+</body>
+</html>
